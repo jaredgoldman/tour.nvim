@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Open Neovim on a PR review with an AI-guided tour.
+#
+#   pr-review [PR] [--repo DIR] [--tour FILE]
+#             [--provider NAME --model ID [--thinking LEVEL]]
+#             [--window | --here]
+#   pr-review --schema        print the tour JSON schema (for agents writing a tour)
+#
+# PR is a GitHub PR number; omit it to review the current branch's PR (or the branch
+# against the default branch when there is no PR). Without --provider/--model, Neovim
+# asks for provider, model and thinking level before composing the tour. With --tour,
+# no model is called for the tour at all.
+#
+# From a terminal it runs in place; from an agent (no terminal) it opens a new
+# terminal window. --window / --here force either.
+set -euo pipefail
+
+self=$(readlink -f "${BASH_SOURCE[0]}")
+plugin_dir=$(dirname "$(dirname "$self")")
+
+usage() {
+  echo "tour [--repo DIR]              Review the open PR or explore the codebase"
+  echo "tour codebase                  Always explore the codebase"
+  echo "tour pr [PR]                   Review a branch or pull request"
+  sed -n '2,16p' "$self" | sed 's/^# \{0,1\}//'; }
+
+pr="" repo="$PWD" tour="" provider="" model="" thinking="" mode="" intent="pr"
+if [[ ${0##*/} == tour ]]; then intent=auto; fi
+while (($# > 0)); do
+  case "$1" in
+    -h | --help) usage; exit 0 ;;
+    pr | --pr) intent="pr"; shift ;;
+    codebase | --codebase) intent=codebase; shift ;;
+    --schema)
+      exec nvim --headless --clean --cmd "set rtp+=$plugin_dir" \
+        -c 'lua io.stdout:write(require("pr_tour.tour").SCHEMA .. "\n\n" .. require("pr_tour.tour").RULES .. "\n\n" .. require("pr_tour.tour").STYLE .. "\n")' -c 'qa!'
+      ;;
+    --repo) repo=$2; shift 2 ;;
+    --repo=*) repo=${1#*=}; shift ;;
+    --tour) tour=$2; shift 2 ;;
+    --tour=*) tour=${1#*=}; shift ;;
+    --provider) provider=$2; shift 2 ;;
+    --provider=*) provider=${1#*=}; shift ;;
+    --model) model=$2; shift 2 ;;
+    --model=*) model=${1#*=}; shift ;;
+    --thinking) thinking=$2; shift 2 ;;
+    --thinking=*) thinking=${1#*=}; shift ;;
+    --window) mode=window; shift ;;
+    --here) mode=here; shift ;;
+    \#[0-9]* | [0-9]*) intent="pr"; pr=${1#\#}; shift ;;
+    *) echo "pr-review: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+repo_arg=$repo
+repo=$(cd "$repo_arg" && git rev-parse --show-toplevel 2>/dev/null) || { echo "pr-review: $repo_arg is not a git repository" >&2; exit 1; }
+if [[ -n $tour ]]; then
+  tour=$(readlink -f "$tour")
+  [[ -f $tour ]] || { echo "pr-review: tour file not found: $tour" >&2; exit 1; }
+fi
+if [[ -n $provider && -z $model ]] || [[ -z $provider && -n $model ]]; then
+  echo "pr-review: --provider and --model go together" >&2
+  exit 2
+fi
+
+# Arguments travel as JSON in the environment, so paths and names need no quoting.
+args_json=$(python3 -c 'import json,sys
+keys=["pr","tour_file","provider","model","thinking"]
+opts={k:v for k,v in zip(keys,sys.argv[1:]) if v}
+if sys.argv[6] != "pr": opts[sys.argv[6]]=True
+print(json.dumps(opts))' "$pr" "$tour" "$provider" "$model" "$thinking" "$intent")
+
+nvim_cmd=(nvim --cmd "set rtp^=$plugin_dir" -c "lua require('pr_tour').start_from_env()")
+
+if [[ -z $mode ]]; then
+  if [[ -t 0 && -t 1 ]]; then mode=here; else mode=window; fi
+fi
+
+if [[ $mode == here ]]; then
+  cd "$repo"
+  PR_TOUR_ARGS=$args_json exec "${nvim_cmd[@]}"
+fi
+
+export PR_TOUR_ARGS=$args_json
+term=${PR_TOUR_TERMINAL:-}
+if [[ -n $term ]]; then
+  # e.g. PR_TOUR_TERMINAL="alacritty --working-directory {dir} -e"
+  read -r -a term_argv <<<"${term//\{dir\}/$repo}"
+  launch=("${term_argv[@]}" "${nvim_cmd[@]}")
+elif command -v omarchy-launch-terminal >/dev/null; then
+  launch=(omarchy-launch-terminal "--dir=$repo" -e "${nvim_cmd[@]}")
+elif command -v xdg-terminal-exec >/dev/null; then
+  launch=(xdg-terminal-exec "--dir=$repo" "${nvim_cmd[@]}")
+else
+  echo "pr-review: no terminal launcher found; set PR_TOUR_TERMINAL" >&2
+  exit 1
+fi
+
+cd "$repo"
+setsid -f "${launch[@]}" >/dev/null 2>&1 </dev/null
+echo "pr-review: opened a review window for ${pr:+PR #$pr in }$repo"
