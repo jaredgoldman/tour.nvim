@@ -155,9 +155,11 @@ function M.codebase(cwd)
 end
 
 ---@param pr string|integer|nil PR number, or nil for the current branch's PR
+---@param network? fun(cmd: string[], cwd: string): boolean, string, string
 ---@param cwd? string
 ---@return PrTourContext
-function M.resolve(pr, cwd)
+function M.resolve(pr, cwd, network)
+  network = network or run
   local root = must({ "git", "rev-parse", "--show-toplevel" }, cwd or vim.fn.getcwd())
   local head_now = must({ "git", "rev-parse", "HEAD" }, root)
   local has_gh = vim.fn.executable("gh") == 1
@@ -169,7 +171,7 @@ function M.resolve(pr, cwd)
     if pr then
       table.insert(cmd, 4, tostring(pr))
     end
-    local ok, out, err = run(cmd, root)
+    local ok, out, err = network(cmd, root)
     if ok then
       info = vim.json.decode(out)
     elseif pr then
@@ -197,11 +199,13 @@ function M.resolve(pr, cwd)
     }
   end
 
-  run({ "git", "fetch", "-q", "origin", info.baseRefName }, root)
+  network({ "git", "fetch", "-q", "origin", info.baseRefName }, root)
   local head_sha = info.headRefOid
   local worktree = head_now == head_sha
   if not worktree and not run({ "git", "cat-file", "-e", head_sha .. "^{commit}" }, root) then
-    must({ "git", "fetch", "-q", "origin", ("pull/%d/head:refs/pr-tour/%d"):format(info.number, info.number) }, root)
+    local ref = ("pull/%d/head:refs/pr-tour/%d"):format(info.number, info.number)
+    local ok, _, err = network({ "git", "fetch", "-q", "origin", ref }, root)
+    if not ok then error("pr-tour: failed to fetch PR head: " .. err) end
   end
   local base = "origin/" .. info.baseRefName
   return {

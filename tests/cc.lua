@@ -49,42 +49,54 @@ require("pr_tour").setup({ auto_explain = false, chat = "auto",
   } })
 local session = require("pr_tour.session")
 do
-  local start, system, executable, select = session.start, vim.system, vim.fn.executable, vim.ui.select
-  local result, callback, selected, lookup
-  session.start = function(opts) result = opts end
-  vim.fn.executable = function(name) return name == "gh" and 1 or executable(name) end
-  vim.system = function(cmd, opts, cb)
-    if cmd[1] == "git" and cmd[2] == "remote" then return {wait = function() return {code = 0} end} end
-    if cmd[1] ~= "gh" then return system(cmd, opts, cb) end
-    callback, lookup = cb, true
+  local start, select, system = session.start, vim.ui.select, vim.system
+  local result, selected, items, pending
+  local windows = #vim.api.nvim_list_wins()
+  vim.ui.select = function(menu, _, cb) items, selected = menu, cb end
+  vim.system = function() error("unexpected network or git lookup") end
+  session.start = function(opts)
+    result = opts
+    check(#vim.api.nvim_list_wins() == windows + 1, "loading indicator visible during startup")
   end
-  vim.ui.select = function(_, _, cb) selected = cb end
-  local function resolve(reply)
-    result, selected, callback = nil, nil, nil
-    vim.cmd("Tour")
-    assert(callback)(reply)
-    assert(wait(function() return result or selected end))
-  end
-  resolve({code = 0, stdout = '{"number":17,"state":"OPEN"}'})
-  check(result and result.pr == 17 and not result.codebase, "Tour shortcut opens the current PR")
-  for _, state in ipairs({"MERGED", "CLOSED"}) do
-    resolve({code = 0, stdout = vim.json.encode({number = 17, state = state})})
-    check(result and result.codebase, "Tour shortcut skips " .. state .. " PRs")
-  end
-  resolve({code = 1, stderr = 'no pull requests found for branch "feature"'})
-  check(result and result.codebase, "Tour shortcut explores the codebase without a PR")
-  resolve({code = 1, stderr = "network failure"})
-  check(not result and selected, "Tour shortcut asks on lookup failure")
-  selected("PR / branch review", 1)
-  check(result and not result.codebase, "Tour shortcut honors fallback choice")
-  lookup = false
-  vim.cmd("Tour pr")
-  check(not lookup and not result.codebase, "Tour shortcut honors explicit PR mode")
+  vim.cmd("Tour")
+  check(not result and vim.deep_equal(items, {"PR tour", "Repository tour"}), "mode picker precedes lookup")
+  selected(nil, nil)
+  check(not result and #vim.api.nvim_list_wins() == windows, "cancel leaves editor untouched")
+  vim.cmd("Tour")
+  local stale = selected
+  vim.cmd("Tour")
+  stale(items[1], 1)
+  check(not result, "late picker response ignored")
+  selected(items[2], 2)
+  check(result.codebase and #vim.api.nvim_list_wins() == windows, "repository mode closes loader")
+  vim.cmd("Tour")
+  selected(items[1], 1)
+  check(not result.codebase, "PR mode selected")
+  selected = nil
   vim.cmd("Tour codebase")
-  check(not lookup and result.codebase, "Tour shortcut honors explicit codebase mode")
+  check(result.codebase and not selected, "explicit repository mode skips picker")
+  vim.cmd("Tour pr")
+  check(not result.codebase and not selected, "explicit PR mode skips picker")
   vim.cmd("Tour 42")
-  check(not lookup and result.pr == "42", "Tour shortcut honors explicit PR number")
-  session.start, vim.system, vim.fn.executable, vim.ui.select = start, system, executable, select
+  check(result.pr == "42" and not selected, "number skips picker")
+  vim.system = function(_, _, cb) pending = cb; return { kill = function() end } end
+  session.start = function(_, network)
+    local ok, out = network({"gh"}, vim.fn.getcwd())
+    result = ok and out
+  end
+  result = nil
+  vim.cmd("Tour pr")
+  check(not result and #vim.api.nvim_list_wins() == windows + 1, "network wait yields with loader visible")
+  pending({code=0,stdout="done"})
+  check(wait(function() return result == "done" end) and #vim.api.nvim_list_wins() == windows,
+    "network completion resumes and removes loader")
+  vim.cmd("Tour pr")
+  local late = pending
+  vim.cmd("Tour")
+  late({code=0,stdout="stale"})
+  vim.wait(20)
+  check(result == "done" and #vim.api.nvim_list_wins() == windows, "superseded network request ignored")
+  session.start, vim.ui.select, vim.system = start, select, system
 end
 session.start({ tour_file = tour_file, provider = "claude-pool", model = "claude-sonnet-5-5" })
 local S = session._state()

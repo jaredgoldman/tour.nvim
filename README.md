@@ -20,8 +20,8 @@ return {
 }
 ```
 
-Open a Git checkout and run `:Tour`. Tour looks for an open GitHub PR on
-the current branch and falls back to a codebase walkthrough. Use
+Open a Git checkout and run `:Tour` to choose **PR tour** or **Repository tour**.
+Repository tours work without a PR or remote. Use
 `:Tour codebase`, `:Tour pr` or `:Tour 123` to choose directly.
 
 Press Enter to leave the overview. Move with `]r` and `[r`, reopen the overview
@@ -104,7 +104,7 @@ options. The optional agent instructions live in `skill/pr-tour`.
 ## Commands and keys
 
 ```sh
-tour                              # current open PR or codebase overview
+tour                              # choose a PR tour or repository tour
 tour codebase                     # always explore the codebase
 tour pr                           # current branch review
 tour 123                          # PR #123: pick a model, tour is composed while you browse

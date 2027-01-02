@@ -498,7 +498,7 @@ local function render()
     local spin = SPIN[(S.tick % #SPIN) + 1]
     add(("%s **Composing the tour** with %s · %ds"):format(spin, choice_label(S.choice), elapsed(S.job.started)))
     add("")
-    add("The diff is ready to browse while this runs.")
+    add(ctx.codebase and "Reading the repository…" or "The diff is ready to browse while this runs.")
     for _, p in ipairs(S.job.progress) do
       add("  ↳ " .. p)
     end
@@ -508,6 +508,9 @@ local function render()
     addw(S.error, "> ")
     add(("> Press `%s` to retry, possibly with another model."):format(config.options.keys.regenerate))
     add("")
+  end
+  if not t and not S.job and not S.error and not S.choice then
+    add("Loading tour… Waiting for model selection.")
   end
   if S.stale then
     add("> [!NOTE]")
@@ -3050,6 +3053,7 @@ end
 ---@class PrTourStartOpts
 ---@field pr? string|integer
 ---@field codebase? boolean
+---@field auto? boolean Prompt for a tour mode
 ---@field tour_file? string
 ---@field provider? string
 ---@field model? string
@@ -3057,8 +3061,11 @@ end
 ---@field cwd? string
 
 ---@param opts PrTourStartOpts
-function M.start(opts)
+---@param network? fun(cmd: string[], cwd: string): boolean, string, string
+---@param progress? fun(message: string)
+function M.start(opts, network, progress)
   opts = opts or {}
+  progress = progress or function() end
   if S then
     M.close()
   end
@@ -3066,12 +3073,12 @@ function M.start(opts)
     return notify("diffview.nvim is required (sindrets/diffview.nvim)", vim.log.levels.ERROR)
   end
 
-  notify(opts.codebase and "opening codebase…" or "resolving " .. (opts.pr and ("PR #" .. opts.pr) or "current branch") .. "…")
+  progress(opts.codebase and "Reading repository" or "Resolving branch")
   local ok, ctx
   if opts.codebase then
     ok, ctx = pcall(git.codebase, opts.cwd)
   else
-    ok, ctx = pcall(git.resolve, opts.pr, opts.cwd)
+    ok, ctx = pcall(git.resolve, opts.pr, opts.cwd, network)
   end
   if not ok then
     return notify(tostring(ctx), vim.log.levels.ERROR)
@@ -3086,6 +3093,7 @@ function M.start(opts)
     )
   end
   if not ctx.worktree and config.options.review_worktree then
+    progress("Preparing worktree")
     notify(("checking out %s for the review…"):format(ctx.number and ("PR #" .. ctx.number) or ctx.head_ref))
     vim.cmd("redraw")
     local wok, dir, created = pcall(git.review_worktree, ctx, config.options.worktree_root)
@@ -3102,6 +3110,7 @@ function M.start(opts)
     vim.cmd.cd(vim.fn.fnameescape(ctx.root))
   end
   if not ctx.codebase then
+    progress("Checking changed files")
     local scanned, reviewable = pcall(git.scan_sizes, ctx, config.options.max_file_bytes)
     if not scanned then
       return notify("could not check changed file sizes: " .. tostring(reviewable), vim.log.levels.ERROR)
@@ -3137,6 +3146,7 @@ function M.start(opts)
       ready = nil
     end
   end
+  progress(ctx.codebase and "Opening repository" or "Opening diff")
   local v, original_paths, editor
   if ctx.codebase then
     vim.cmd.tabnew()

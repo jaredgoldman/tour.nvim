@@ -19,7 +19,7 @@ self=$(readlink -f "${BASH_SOURCE[0]}")
 plugin_dir=$(dirname "$(dirname "$self")")
 
 usage() {
-  echo "tour [--repo DIR]              Review the open PR or explore the codebase"
+  echo "tour [--repo DIR]              Choose a PR tour or repository tour"
   echo "tour codebase                  Always explore the codebase"
   echo "tour pr [PR]                   Review a branch or pull request"
   sed -n '2,16p' "$self" | sed 's/^# \{0,1\}//'; }

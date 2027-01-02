@@ -7,52 +7,26 @@ function M.setup(opts)
   config.setup(opts)
 end
 
--- Only the unqualified Tour shortcut chooses a mode. Keep explicit launches
--- independent of the network, and ignore late results after another launch.
+local startup = require("pr_tour.startup")
 local launch = 0
 
 ---@param opts? PrTourStartOpts
 function M.start(opts)
   launch = launch + 1
+  startup.cancel()
   local request = launch
-  local session = require("pr_tour.session")
-  opts = opts or {}
-  if not opts.auto or opts.pr or opts.codebase then
-    return session.start(opts)
+  opts = vim.tbl_extend("force", { cwd = vim.fn.getcwd() }, opts or {})
+  if not opts.auto or opts.pr or opts.codebase or opts.tour_file then
+    return startup.open(opts)
   end
-  local cwd = opts.cwd or vim.fn.getcwd()
-  local function start(codebase, number)
-    if request == launch then
-      session.start(vim.tbl_extend("force", opts, { auto = false, cwd = cwd, codebase = codebase, pr = number }))
+  vim.ui.select({ "PR tour", "Repository tour" }, { prompt = "Choose a tour" }, function(_, index)
+    if request ~= launch or not index then
+      return
     end
-  end
-  local function choose()
-    if request ~= launch then return end
-    vim.ui.select({ "PR / branch review", "Codebase tour" }, {
-      prompt = "Could not check for an open PR. Choose a tour",
-    }, function(_, index)
-      if index then start(index == 2) end
-    end)
-  end
-  local origin = vim.system({ "git", "remote", "get-url", "origin" }, { cwd = cwd }):wait()
-  if origin.code ~= 0 then return start(true) end
-  if vim.fn.executable("gh") == 0 then return choose() end
-  local cmd = { "gh", "pr", "view", "--json", "number,state" }
-  vim.system(cmd, { cwd = cwd, text = true, timeout = 10000 }, vim.schedule_wrap(function(result)
-    if result.code ~= 0 then
-      if (result.stderr or ""):lower():find("no pull requests found for branch", 1, true) then
-        return start(true)
-      end
-      return choose()
-    end
-    local ok, pr = pcall(vim.json.decode, result.stdout)
-    if not ok or type(pr) ~= "table" then return choose() end
-    if pr.state == "OPEN" and type(pr.number) == "number" then
-      return start(false, pr.number)
-    end
-    if pr.state == "CLOSED" or pr.state == "MERGED" then return start(true) end
-    choose()
-  end))
+    opts.auto = false
+    opts.codebase = index == 2
+    startup.open(opts)
+  end)
 end
 
 -- Entry point for the `pr-review` launcher: arguments arrive as JSON in $PR_TOUR_ARGS.
@@ -76,6 +50,7 @@ function M.start_from_env()
 end
 
 M.close = function()
+  startup.cancel()
   launch = launch + 1
   require("pr_tour.session").close()
 end

@@ -35,4 +35,4 @@ vim.api.nvim_create_user_command("Tour", function(o)
     table.insert(args, 1, "auto")
   end
   require("pr_tour").command(args)
-end, { nargs = "*", desc = "Review the open PR or explore this codebase" })
+end, { nargs = "*", desc = "Choose a PR or repository tour" })
